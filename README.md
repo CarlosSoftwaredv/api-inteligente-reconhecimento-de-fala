@@ -1,94 +1,94 @@
-# API Inteligente de Orçamento com Reconhecimento de Fala
+# API Inteligente de Orçamento com Reconhecimento de Fala (Spring Boot + Spring AI)
 
-Projeto do desafio **"Desenvolvendo sua API Inteligente com Reconhecimento de Fala e Spring Boot"**
-(bootcamp Itaú - Java com Inteligência Artificial, DIO).
+Projeto do desafio **"Desenvolvendo sua API Inteligente com Reconhecimento de Fala e Spring Boot"**, do Bootcamp **Itaú - Java com Inteligência Artificial** (DIO).
 
-Uma API de orçamento financeiro que entende **comandos de voz**: transforma o áudio em texto,
-usa IA (Spring AI `ChatClient` + **Tool Calling**) para acionar funções reais da aplicação
-e devolve a resposta **em áudio**.
+A API recebe um comando de voz ("gastei trinta reais na padaria hoje"), transcreve o áudio, deixa a IA escolher qual caso de uso executar (**Tool Calling**), grava a transação no banco e devolve a resposta **em áudio (mp3)**.
 
-Esta versão roda **100% local e gratuita** no Mac, sem chave de API:
+Segue a mesma estrutura do projeto da aula (`dio.budgeting`, Gradle, Lombok, MySQL via Docker Compose, camadas domain / application / infrastructure). A diferença é a IA: aqui tudo roda **local e de graça**, sem chave da OpenAI.
 
-```
- áudio ──► Whisper local ──► ChatClient + Tools (Ollama qwen2.5:3b) ──► say (voz Luciana) ──► mp3
-                                        │
-                                        ▼
-                            TransacaoService ──► JPA / H2
-```
-
-## Tecnologias
-- Java 25, Spring Boot 4.2 (Web MVC, Data JPA, Validation), banco H2 em memória
-- Spring AI 2.1: `ChatClient`, `@Tool`, `TranscriptionModel`, `TextToSpeechModel`
-- Ollama + `qwen2.5:3b` (chat com Tool Calling)
-- openai-whisper, modelo `small` (fala para texto)
-- `say` do macOS + `ffmpeg` (texto para fala)
-
-## Arquitetura em camadas
-| Camada | Classe | Papel |
+| Etapa | Na aula (OpenAI) | Neste projeto (gratuito) |
 |---|---|---|
-| domain | `Transacao`, `TipoTransacao`, `TransacaoRepository` | Entidade e persistência |
-| service | `TransacaoService` | Regras de negócio (registrar, saldo, gasto por categoria…) |
-| ai | `OrcamentoTools` | Funções `@Tool` que a IA pode chamar |
-| ai | `AssistenteService` | Orquestra transcrição → chat → síntese de voz |
-| ai.local | `WhisperLocalTranscriptionModel`, `MacSayTextToSpeechModel` | Implementações locais das interfaces de áudio do Spring AI |
-| controller | `TransacaoController`, `AssistenteController` | Endpoints REST |
+| Fala → texto | `whisper-1` | Whisper local (`openai-whisper`) |
+| Chat + Tool Calling | `gpt-4o-mini` | Ollama (`qwen2.5:3b`) |
+| Texto → fala | `gpt-4o-mini-tts` | `say` do macOS (voz Luciana) + ffmpeg |
 
-O `AssistenteService` depende só das **interfaces** do Spring AI. Para usar a OpenAI, como no
-curso, troque o starter `spring-ai-starter-model-ollama` por `spring-ai-starter-model-openai`,
-apague o pacote `ai.local` e configure `spring.ai.openai.*`. O resto do código não muda.
+Como o código usa as interfaces do Spring AI (`ChatClient`, `TranscriptionModel`, `TextToSpeechModel`), voltar para a OpenAI é só trocar a dependência e as propriedades. Os casos de uso não mudam.
 
-### Ferramentas disponíveis para a IA (Tool Calling)
-- `registrarTransacao`: registra uma receita ou despesa
-- `consultarSaldo`: receitas, despesas e saldo do mês
-- `gastoPorCategoria`: total gasto em uma categoria
-- `listarTransacoes`: lançamentos do mês
-- `removerTransacao`: remove um lançamento pelo id
+## Fluxo
 
-## Como rodar
-Pré-requisitos (uma vez só): `brew install ollama ffmpeg`, `ollama pull qwen2.5:3b` e o
-openai-whisper instalado (caminho configurável em `app.audio.whisper.executavel` ou na variável `WHISPER_BIN`).
+1. O cliente envia um arquivo de áudio para `POST /transactions/ai`.
+2. O `TranscriptionModel` transcreve o áudio.
+3. O `ChatClient` escolhe a ferramenta (`@Tool`) certa.
+4. O caso de uso grava ou consulta as transações.
+5. O `TextToSpeechModel` transforma a resposta em mp3.
 
-Terminal 1:
-```bash
-ollama serve
+## Estrutura
+
 ```
-Terminal 2:
-```bash
-./mvnw spring-boot:run
+src/main/java/dio/budgeting
+├── domain                      # Transaction, TransactionId, Category, TransactionRepository
+├── application                 # casos de uso, usados pelo REST e pela IA (@Tool)
+│   ├── PersistTransactionUseCase          -> tool "persist-transaction"
+│   ├── ListTransactionsByCategoryUseCase  -> tool "list-transactions-by-category"
+│   ├── input / output
+└── infrastructure
+    ├── http                    # TransactionController, request/response, tratamento de erros
+    ├── persistence             # TransactionEntity + adaptador JPA do repositório
+    └── ai                      # modelos de áudio locais (Whisper e say)
 ```
+
+- Categorias: `GROCERIES`, `PHARMA`, `AUTO`
+- Valores ficam guardados em **centavos** (`3000` = R$ 30,00)
+- Prompt de sistema: `src/main/resources/prompts/system-message.st`
 
 ## Endpoints
 
-### Orçamento (REST, sem IA)
+| Método | Rota | O que faz |
+|---|---|---|
+| POST | `/transactions` | Cria uma transação (JSON) |
+| GET | `/transactions/{category}` | Lista as transações de uma categoria |
+| POST | `/transactions/ai` | Comando de voz (multipart `file`) → resposta em mp3 |
+
 ```bash
-curl -X POST localhost:8080/transacoes -H 'Content-Type: application/json' \
-  -d '{"descricao":"Salário","valor":5000,"tipo":"RECEITA","categoria":"Salário"}'
-curl localhost:8080/transacoes?mes=2026-12
-curl localhost:8080/transacoes/saldo
-curl -X DELETE localhost:8080/transacoes/1
+curl -X POST localhost:8080/transactions -H 'Content-Type: application/json' \
+  -d '{"description":"Gasolina","category":"AUTO","amount":15000}'
+
+curl localhost:8080/transactions/GROCERIES
+
+curl -F file=@comando.m4a localhost:8080/transactions/ai -o resposta.mp3
 ```
 
-### Assistente por texto
+O arquivo [`exemplo-resposta.mp3`](exemplo-resposta.mp3) é uma resposta real da API para o comando "Gastei trinta reais na padaria hoje".
+
+## Como rodar (macOS)
+
+Pré-requisitos: Java 25+, Docker, [Ollama](https://ollama.com), ffmpeg e Whisper.
+
 ```bash
-curl -X POST localhost:8080/assistente/texto -H 'Content-Type: application/json' \
-  -d '{"comando":"Gastei 45 reais com almoço hoje"}'
+brew install ollama ffmpeg
+ollama pull qwen2.5:3b
+pip install -U openai-whisper
 ```
 
-### Assistente por voz (fluxo completo)
-Grave um áudio (Gravador de Voz ou QuickTime) e envie:
 ```bash
-curl -X POST localhost:8080/assistente/voz -F audio=@comando.m4a -o resposta.mp3 -D -
-afplay resposta.mp3
+ollama serve            # em outro terminal
+./gradlew bootRun       # sobe o MySQL pelo compose.yml automaticamente
+./gradlew test
 ```
-Os cabeçalhos `X-Transcricao` e `X-Resposta` trazem o texto (URL-encoded).
 
-Etapas separadas:
-- `POST /assistente/transcrever` (multipart `audio`): áudio → texto
-- `POST /assistente/falar` (`{"texto":"..."}`): texto → mp3
+Sem Docker, rode com banco H2 em memória:
 
-Tempo médio num Mac com 8 GB: ~13 a 20 s por comando de texto, ~30 s pelo fluxo de voz completo.
-
-## Testes
 ```bash
-./mvnw test
+./gradlew bootRun --args='--spring.profiles.active=h2'
 ```
+
+O teste `OllamaToolCallingIT` (o mesmo `ToolCallingIT` da aula, com Ollama) roda com `OLLAMA_IT=true ./gradlew test`.
+
+## Tecnologias
+
+Java 25 · Spring Boot 4.2 · Spring AI 2.1 · Spring Data JPA · MySQL 9.6 · Docker Compose · Lombok · Gradle · Ollama · Whisper
+
+## Referências
+
+- Projeto da aula: [thpoiani/dio-spring-boot-learning-track (05-spring-ai)](https://github.com/thpoiani/dio-spring-boot-learning-track/tree/main/05-spring-ai)
+- [Spring AI: ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html) · [Tools](https://docs.spring.io/spring-ai/reference/api/tools.html) · [Transcrição](https://docs.spring.io/spring-ai/reference/api/audio/transcriptions.html) · [Fala](https://docs.spring.io/spring-ai/reference/api/audio/speech.html)
