@@ -1,4 +1,4 @@
-# API Inteligente com Spring Boot e Spring AI
+# API Inteligente de Reconhecimento de Fala com Spring Boot e Spring AI
 
 Projeto do desafio **"Desenvolvendo sua API Inteligente com Reconhecimento de Fala e Spring Boot"**, do Bootcamp **Itaú - Java com Inteligência Artificial** (DIO). Ele usa como base o [projeto final do expert Poiani](https://github.com/digitalinnovationone/dio-spring-boot-learning-track/blob/main/05-spring-ai/README.md).
 
