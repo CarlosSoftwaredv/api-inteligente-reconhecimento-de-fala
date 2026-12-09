@@ -1,66 +1,70 @@
-# API Inteligente de Orçamento com Reconhecimento de Fala (Spring Boot + Spring AI)
+# API Inteligente com Spring Boot e Spring AI
 
-Projeto do desafio **"Desenvolvendo sua API Inteligente com Reconhecimento de Fala e Spring Boot"**, do Bootcamp **Itaú - Java com Inteligência Artificial** (DIO).
+Projeto do desafio **"Desenvolvendo sua API Inteligente com Reconhecimento de Fala e Spring Boot"**, do Bootcamp **Itaú - Java com Inteligência Artificial** (DIO). Ele usa como base o [projeto final do expert Poiani](https://github.com/digitalinnovationone/dio-spring-boot-learning-track/blob/main/05-spring-ai/README.md).
 
-A API recebe um comando de voz ("gastei trinta reais na padaria hoje"), transcreve o áudio, deixa a IA escolher qual caso de uso executar (**Tool Calling**), grava a transação no banco e devolve a resposta **em áudio (mp3)**.
+## O que o projeto faz
 
-Segue a mesma estrutura do projeto da aula (`dio.budgeting`, Gradle, Lombok, MySQL via Docker Compose, camadas domain / application / infrastructure). A diferença é a IA: aqui tudo roda **local e de graça**, sem chave da OpenAI.
+É uma API de transações financeiras que entende comandos de voz. O fluxo principal:
 
-| Etapa | Na aula (OpenAI) | Neste projeto (gratuito) |
-|---|---|---|
-| Fala → texto | `whisper-1` | Whisper local (`openai-whisper`) |
-| Chat + Tool Calling | `gpt-4o-mini` | Ollama (`qwen2.5:3b`) |
-| Texto → fala | `gpt-4o-mini-tts` | `say` do macOS (voz Luciana) + ffmpeg |
+1. Recebe um arquivo de áudio enviado pelo cliente.
+2. Transforma o áudio em texto (`TranscriptionModel`).
+3. Usa IA para entender a intenção do comando (`ChatClient`).
+4. Executa uma função real da aplicação (**Tool Calling** com `@Tool`).
+5. Cria ou consulta transações no banco (MySQL + Spring Data JPA).
+6. Gera a resposta final em áudio (`TextToSpeechModel`, mp3).
 
-Como o código usa as interfaces do Spring AI (`ChatClient`, `TranscriptionModel`, `TextToSpeechModel`), voltar para a OpenAI é só trocar a dependência e as propriedades. Os casos de uso não mudam.
+Exemplo: o comando "Gastei trinta reais na padaria hoje" cria uma transação GROCERIES de R$ 30,00, e a resposta vem falada. O arquivo [`exemplo-resposta.mp3`](exemplo-resposta.mp3) é uma resposta real da API.
 
-## Fluxo
+## Melhorias que implementei
 
-1. O cliente envia um arquivo de áudio para `POST /transactions/ai`.
-2. O `TranscriptionModel` transcreve o áudio.
-3. O `ChatClient` escolhe a ferramenta (`@Tool`) certa.
-4. O caso de uso grava ou consulta as transações.
-5. O `TextToSpeechModel` transforma a resposta em mp3.
+1. **IA 100% local e gratuita.** A aula usa a OpenAI. Aqui o projeto roda sem chave e sem custo:
+
+   | Etapa | Na aula (OpenAI) | Neste projeto |
+   |---|---|---|
+   | Fala → texto | `whisper-1` | Whisper local (`openai-whisper`) |
+   | Chat + Tool Calling | `gpt-4o-mini` | Ollama (`qwen2.5:3b`) |
+   | Texto → fala | `gpt-4o-mini-tts` | `say` do macOS (voz Luciana) + ffmpeg |
+
+   Os adaptadores ficam em `infrastructure/ai` e implementam as interfaces do Spring AI. Para voltar para a OpenAI, basta trocar a dependência e as propriedades. Os casos de uso não mudam.
+
+2. **Nova consulta financeira e nova ferramenta para a IA.** O caso de uso `SumTransactionsByCategoryUseCase` (tool `sum-transactions-by-category`) calcula o total gasto e a quantidade de transações de uma categoria. Ele está disponível por voz ("Quanto eu gastei no mercado?") e por REST (`GET /transactions/{category}/summary`).
+
+3. **Validações antes de salvar.** A entidade `Transaction` recusa descrição vazia, valor menor ou igual a zero e categoria ausente. Pelo REST, o erro volta como `422` com uma mensagem clara. Pela IA, o modelo recebe o erro e explica o problema em vez de gravar dados errados.
+
+4. **Respostas da IA melhores.** O prompt de sistema (`prompts/system-message.st`) explica as categorias, pede o valor em centavos ("30 reais = 3000") e pede respostas curtas e naturais em português.
+
+5. **Ajustes para modelos locais.**
+   - A ferramenta `persist-transaction` recebe os campos direto (descrição, valor, categoria), porque modelos pequenos erram quando os campos vêm dentro de um objeto.
+   - O valor de saída agora é convertido para reais (3000 → 30.00).
+
+6. **Testes e perfil sem Docker.** Criei testes para validação, casos de uso e Tool Calling, e um perfil `h2` para rodar sem MySQL.
 
 ## Estrutura
 
+A arquitetura em camadas é a mesma da aula:
+
 ```
 src/main/java/dio/budgeting
-├── domain                      # Transaction, TransactionId, Category, TransactionRepository
-├── application                 # casos de uso, usados pelo REST e pela IA (@Tool)
+├── domain           # Transaction (com validações), TransactionId, Category, TransactionRepository
+├── application      # casos de uso usados pelo REST e pela IA (@Tool)
 │   ├── PersistTransactionUseCase          -> tool "persist-transaction"
 │   ├── ListTransactionsByCategoryUseCase  -> tool "list-transactions-by-category"
-│   ├── input / output
+│   ├── SumTransactionsByCategoryUseCase   -> tool "sum-transactions-by-category"  (novo)
+│   └── input / output
 └── infrastructure
-    ├── http                    # TransactionController, request/response, tratamento de erros
-    ├── persistence             # TransactionEntity + adaptador JPA do repositório
-    └── ai                      # modelos de áudio locais (Whisper e say)
+    ├── http         # TransactionController, request/response, tratamento de erros
+    ├── persistence  # TransactionEntity + adaptador JPA
+    └── ai           # Whisper e say locais (implementam as interfaces do Spring AI)
 ```
 
 - Categorias: `GROCERIES`, `PHARMA`, `AUTO`
-- Valores ficam guardados em **centavos** (`3000` = R$ 30,00)
-- Prompt de sistema: `src/main/resources/prompts/system-message.st`
+- Valores guardados em centavos
 
-## Endpoints
+## Tecnologias
 
-| Método | Rota | O que faz |
-|---|---|---|
-| POST | `/transactions` | Cria uma transação (JSON) |
-| GET | `/transactions/{category}` | Lista as transações de uma categoria |
-| POST | `/transactions/ai` | Comando de voz (multipart `file`) → resposta em mp3 |
+Java 25 · Spring Boot 4.2 · Spring AI 2.1 (ChatClient, Tool Calling, Transcription, Text-to-Speech) · Spring Data JPA · MySQL 9.6 · Docker Compose · Lombok · Gradle · JUnit · Ollama · Whisper
 
-```bash
-curl -X POST localhost:8080/transactions -H 'Content-Type: application/json' \
-  -d '{"description":"Gasolina","category":"AUTO","amount":15000}'
-
-curl localhost:8080/transactions/GROCERIES
-
-curl -F file=@comando.m4a localhost:8080/transactions/ai -o resposta.mp3
-```
-
-O arquivo [`exemplo-resposta.mp3`](exemplo-resposta.mp3) é uma resposta real da API para o comando "Gastei trinta reais na padaria hoje".
-
-## Como rodar (macOS)
+## Como executar (macOS)
 
 Pré-requisitos: Java 25+, Docker, [Ollama](https://ollama.com), ffmpeg e Whisper.
 
@@ -73,7 +77,6 @@ pip install -U openai-whisper
 ```bash
 ollama serve            # em outro terminal
 ./gradlew bootRun       # sobe o MySQL pelo compose.yml automaticamente
-./gradlew test
 ```
 
 Sem Docker, rode com banco H2 em memória:
@@ -82,13 +85,63 @@ Sem Docker, rode com banco H2 em memória:
 ./gradlew bootRun --args='--spring.profiles.active=h2'
 ```
 
-O teste `OllamaToolCallingIT` (o mesmo `ToolCallingIT` da aula, com Ollama) roda com `OLLAMA_IT=true ./gradlew test`.
+## Como testar o fluxo principal
 
-## Tecnologias
+| Método | Rota | O que faz |
+|---|---|---|
+| POST | `/transactions` | Cria uma transação (JSON) |
+| GET | `/transactions/{category}` | Lista as transações de uma categoria |
+| GET | `/transactions/{category}/summary` | Total gasto e quantidade (novo) |
+| POST | `/transactions/ai` | Comando de voz (multipart `file`) → resposta em mp3 |
 
-Java 25 · Spring Boot 4.2 · Spring AI 2.1 · Spring Data JPA · MySQL 9.6 · Docker Compose · Lombok · Gradle · Ollama · Whisper
+**1. Comando de voz.** Grave um áudio ou gere um com o `say` e envie:
+
+```bash
+say -v Luciana -o comando.aiff "Gastei trinta reais na padaria hoje"
+ffmpeg -i comando.aiff comando.m4a
+curl -F file=@comando.m4a localhost:8080/transactions/ai -o resposta.mp3 && afplay resposta.mp3
+```
+
+**2. Consulta por voz** com a nova ferramenta:
+
+```bash
+say -v Luciana -o pergunta.aiff "Quanto eu gastei no mercado?"
+ffmpeg -i pergunta.aiff pergunta.m4a
+curl -F file=@pergunta.m4a localhost:8080/transactions/ai -o resposta.mp3 && afplay resposta.mp3
+```
+
+**3. REST:**
+
+```bash
+curl -X POST localhost:8080/transactions -H 'Content-Type: application/json' \
+  -d '{"description":"Gasolina","category":"AUTO","amount":15000}'
+
+curl localhost:8080/transactions/GROCERIES
+curl localhost:8080/transactions/GROCERIES/summary
+# {"category":"GROCERIES","count":1,"total":30.0}
+
+# validação: valor zero é recusado
+curl -X POST localhost:8080/transactions -H 'Content-Type: application/json' \
+  -d '{"description":"Teste","category":"AUTO","amount":0}'
+# {"status":422,"detail":"O valor da transação deve ser maior que zero (em centavos)."}
+```
+
+**4. Testes automatizados:**
+
+```bash
+./gradlew test                     # validação, casos de uso e contexto
+OLLAMA_IT=true ./gradlew test      # inclui o teste de Tool Calling com o Ollama
+```
+
+## O que aprendi
+
+- Como o **Spring AI** separa a aplicação do provedor de IA. Com `ChatClient`, `TranscriptionModel` e `TextToSpeechModel`, troquei a OpenAI por modelos locais sem mexer na regra de negócio.
+- Como o **Tool Calling** liga a IA a funções reais. O modelo só escolhe a ferramenta e os parâmetros, e quem grava e calcula é o caso de uso.
+- Por que manter **casos de uso** separados. O mesmo código atende o REST e a IA, e as validações do domínio protegem o banco mesmo quando a IA erra.
+- Que modelos locais pequenos precisam de um prompt mais explícito e de ferramentas mais simples (parâmetros diretos) para acertar.
+- Como usar **Docker Compose** no Spring Boot para subir o MySQL junto com a aplicação.
 
 ## Referências
 
-- Projeto da aula: [thpoiani/dio-spring-boot-learning-track (05-spring-ai)](https://github.com/thpoiani/dio-spring-boot-learning-track/tree/main/05-spring-ai)
+- [Trilha Spring Boot da DIO](https://github.com/digitalinnovationone/dio-spring-boot-learning-track) · [Projeto final 05-spring-ai](https://github.com/digitalinnovationone/dio-spring-boot-learning-track/blob/main/05-spring-ai/README.md)
 - [Spring AI: ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html) · [Tools](https://docs.spring.io/spring-ai/reference/api/tools.html) · [Transcrição](https://docs.spring.io/spring-ai/reference/api/audio/transcriptions.html) · [Fala](https://docs.spring.io/spring-ai/reference/api/audio/speech.html)

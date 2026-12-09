@@ -2,6 +2,7 @@ package dio.budgeting;
 
 import dio.budgeting.application.ListTransactionsByCategoryUseCase;
 import dio.budgeting.application.PersistTransactionUseCase;
+import dio.budgeting.application.SumTransactionsByCategoryUseCase;
 import dio.budgeting.application.input.PersistTransactionInput;
 import dio.budgeting.domain.Category;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,21 @@ class TransactionUseCasesTest {
 
     @Autowired
     ListTransactionsByCategoryUseCase listTransactionsByCategoryUseCase;
+
+    @Autowired
+    SumTransactionsByCategoryUseCase sumTransactionsByCategoryUseCase;
+
+    @Test
+    void should_sumTransactionsByCategory_when_summaryIsRequested() {
+        var before = sumTransactionsByCategoryUseCase.execute(Category.AUTO);
+
+        persistTransactionUseCase.execute(new PersistTransactionInput("Gasolina", 15000, Category.AUTO));
+        persistTransactionUseCase.execute(new PersistTransactionInput("Troca de óleo", 9990, Category.AUTO));
+
+        var after = sumTransactionsByCategoryUseCase.execute(Category.AUTO);
+        assertThat(after.count()).isEqualTo(before.count() + 2);
+        assertThat(after.total()).isEqualTo(before.total() + 249.90, org.assertj.core.data.Offset.offset(0.001));
+    }
 
     @Test
     void should_persistAndListTransaction_when_toolsAreCalled() {
